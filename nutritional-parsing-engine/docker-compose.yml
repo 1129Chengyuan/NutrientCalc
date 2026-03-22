@@ -1,0 +1,110 @@
+# =============================================================================
+# Distributed Culinary Parsing Engine — Docker Compose Orchestration
+# =============================================================================
+# This file bootstraps the shared infrastructure that every microservice
+# depends on:
+#   • RabbitMQ  – AMQP message broker for event-driven communication
+#   • PostgreSQL – relational store for nutritional data & final profiles
+#
+# All containers are placed on a custom bridge network ("engine-network") so
+# they can resolve each other by service name (e.g. "rabbitmq", "postgres").
+#
+# Usage:
+#   docker compose up -d          # start in detached mode
+#   docker compose logs -f        # tail all logs
+#   docker compose down -v        # stop & remove volumes
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# Custom bridge network
+# ---------------------------------------------------------------------------
+networks:
+  engine-network:
+    driver: bridge
+
+# ---------------------------------------------------------------------------
+# Named volumes for data persistence across container restarts
+# ---------------------------------------------------------------------------
+volumes:
+  postgres-data:
+  rabbitmq-data:
+
+# ---------------------------------------------------------------------------
+# Service definitions
+# ---------------------------------------------------------------------------
+services:
+
+  # -------------------------------------------------------------------------
+  # RabbitMQ — Message Broker
+  # -------------------------------------------------------------------------
+  # The "management" tag bundles the web-based management UI on port 15672,
+  # which is invaluable for debugging queues, exchanges, and bindings during
+  # development.
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: engine-rabbitmq
+    hostname: engine-rabbitmq
+    ports:
+      - "5672:5672"      # AMQP protocol port
+      - "15672:15672"    # Management UI  →  http://localhost:15672
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    networks:
+      - engine-network
+    # Healthcheck uses rabbitmq-diagnostics to verify the broker is ready
+    # to accept connections before dependent services start.
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  # -------------------------------------------------------------------------
+  # PostgreSQL — Relational Database
+  # -------------------------------------------------------------------------
+  postgres:
+    image: postgres:16
+    container_name: engine-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: engine_user
+      POSTGRES_PASSWORD: engine_pass
+      POSTGRES_DB: nutritional_engine
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      # Automatically run the schema initialisation script on first launch.
+      - ./infrastructure/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - engine-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U engine_user -d nutritional_engine"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # -------------------------------------------------------------------------
+  # API Gateway / Ingestion Service (FastAPI)
+  # -------------------------------------------------------------------------
+  ingestion-service:
+    build:
+      context: ./api-gateway-ingestion
+      dockerfile: Dockerfile
+    container_name: engine-ingestion
+    ports:
+      - "8000:8000"
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: guest
+      RABBITMQ_PASS: guest
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - engine-network

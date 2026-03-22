@@ -1,0 +1,16 @@
+# =============================================================================
+# API Gateway / Ingestion Service — Python Dependencies
+# =============================================================================
+# Pin major versions for reproducibility; allow patch-level updates.
+
+# Web framework
+fastapi>=0.110,<1.0
+
+# ASGI server (the [standard] extra bundles uvloop + httptools for speed)
+uvicorn[standard]>=0.29,<1.0
+
+# Async AMQP client for RabbitMQ (asyncio-native, built on aiormq)
+aio-pika>=9.4,<10.0
+
+# Data validation (pulled in by FastAPI, pinned explicitly for clarity)
+pydantic>=2.6,<3.0
