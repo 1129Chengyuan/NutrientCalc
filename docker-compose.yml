@@ -108,3 +108,59 @@ services:
         condition: service_healthy
     networks:
       - engine-network
+
+  # -------------------------------------------------------------------------
+  # NLP Parsing Service (Python / spaCy)
+  # -------------------------------------------------------------------------
+  # Headless worker — consumes from raw_recipe_queue, parses ingredients
+  # via spaCy, and publishes structured results to parsed_ingredients_queue.
+  # No HTTP port is exposed; this service communicates exclusively via
+  # RabbitMQ.
+  nlp-parsing-service:
+    build:
+      context: ./nlp-parsing-service
+      dockerfile: Dockerfile
+    container_name: engine-nlp-parser
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: guest
+      RABBITMQ_PASS: guest
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - engine-network
+    # Restart on failure so the consumer recovers from transient errors
+    # (e.g. broker temporarily unreachable during rolling updates).
+    restart: on-failure
+
+  # -------------------------------------------------------------------------
+  # Nutrition Calculation Service (Java / Spring Boot)
+  # -------------------------------------------------------------------------
+  # Consumes RecipeParsed events from parsed_ingredients_queue, calculates
+  # nutritional profiles with preparation-based multipliers, and persists
+  # the results to PostgreSQL.  Exposes port 8082 for health checks.
+  nutrition-calculation-service:
+    build:
+      context: ./nutrition-calculation-service
+      dockerfile: Dockerfile
+    container_name: engine-nutrition-calc
+    ports:
+      - "8082:8082"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/nutritional_engine
+      SPRING_DATASOURCE_USERNAME: engine_user
+      SPRING_DATASOURCE_PASSWORD: engine_pass
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+      SPRING_RABBITMQ_USERNAME: guest
+      SPRING_RABBITMQ_PASSWORD: guest
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    networks:
+      - engine-network
+    restart: on-failure
